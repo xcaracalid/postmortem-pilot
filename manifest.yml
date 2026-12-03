@@ -1,0 +1,90 @@
+modules:
+  rovo:agent:
+    - key: postmortem-pilot-agent
+      name: Postmortem Pilot
+      description: >
+        Turns a Jira incident into a blameless postmortem: gathers the incident
+        timeline and linked pages, drafts the postmortem in Confluence, and
+        creates the follow-up action items as Jira issues.
+      prompt: resource:prompts;prompt.txt
+      conversationStarters:
+        - Draft a postmortem for an incident
+        - Create action items from a postmortem
+      actions:
+        - get-incident-context
+        - publish-postmortem
+        - create-action-items
+  action:
+    - key: get-incident-context
+      function: incidentContext
+      actionVerb: GET
+      description: >
+        Fetches a Jira issue's summary, description, status history and
+        comments, plus any linked Confluence pages, to build an incident
+        timeline. Use when the user names an incident issue key.
+      inputs:
+        issueKey:
+          title: Issue key
+          type: string
+          required: true
+          description: "The Jira issue key of the incident, e.g. INC-123"
+    - key: publish-postmortem
+      function: publishPostmortem
+      actionVerb: CREATE
+      description: >
+        Creates a Confluence page containing a blameless postmortem draft
+        (summary, timeline, impact, root cause, lessons) and links it from
+        the incident issue. Ask the user to confirm before calling.
+      inputs:
+        issueKey:
+          title: Issue key
+          type: string
+          required: true
+          description: "The Jira issue key of the incident"
+        title:
+          title: Postmortem title
+          type: string
+          required: true
+          description: "Title for the Confluence postmortem page"
+        bodyMarkdown:
+          title: Postmortem body
+          type: string
+          required: true
+          description: "The full postmortem text in markdown"
+    - key: create-action-items
+      function: createActionItems
+      actionVerb: CREATE
+      description: >
+        Creates follow-up Jira issues from a list of action items and links
+        them to the incident issue. Ask the user to confirm before calling.
+      inputs:
+        issueKey:
+          title: Issue key
+          type: string
+          required: true
+          description: "The Jira issue key of the incident to link back to"
+        items:
+          title: Action items
+          type: array
+          required: true
+          description: "List of action item summaries (strings)"
+  function:
+    - key: incidentContext
+      handler: index.incidentContext
+    - key: publishPostmortem
+      handler: index.publishPostmortem
+    - key: createActionItems
+      handler: index.createActionItems
+resources:
+  - key: prompts
+    path: prompts
+app:
+  runtime:
+    name: nodejs24.x
+  id: REPLACE_AFTER_FORGE_REGISTER
+permissions:
+  scopes:
+    - read:jira-work
+    - write:jira-work
+    - read:confluence-content.all
+    - write:confluence-content

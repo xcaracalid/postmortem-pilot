@@ -1,0 +1,9 @@
+{
+  "name": "postmortem-pilot",
+  "version": "0.1.0",
+  "private": true,
+  "main": "src/index.js",
+  "dependencies": {
+    "@forge/api": "^8.4.0"
+  }
+}
