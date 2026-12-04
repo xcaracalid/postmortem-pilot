@@ -55,9 +55,11 @@ export async function publishPostmortem(payload) {
   }
 
   // Find a Confluence space the app can write to (try the first few).
+  // Uses the Confluence REST API v2 (the v1 space lookup returns 401
+  // for this app on the demo site; v2 + granular scopes works).
   const spacesRes = await api
     .asApp()
-    .requestConfluence(route`/wiki/rest/api/space?limit=10`);
+    .requestConfluence(route`/wiki/api/v2/spaces?limit=10`);
   if (!spacesRes.ok) {
     throw new Error(`Confluence space lookup failed: ${spacesRes.status}`);
   }
@@ -72,14 +74,14 @@ export async function publishPostmortem(payload) {
 
   let lastStatus = null;
   for (const space of candidates) {
-    const pageRes = await api.asApp().requestConfluence(route`/wiki/rest/api/content`, {
+    const pageRes = await api.asApp().requestConfluence(route`/wiki/api/v2/pages`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
-        type: "page",
+        spaceId: space.id,
+        status: "current",
         title,
-        space: { key: space.key },
-        body: { storage: { value: storage, representation: "storage" } },
+        body: { representation: "storage", value: storage },
       }),
     });
     if (pageRes.ok) {

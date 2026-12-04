@@ -91,3 +91,6 @@ permissions:
     - write:jira-work
     - read:confluence-content.all
     - write:confluence-content
+    - read:space:confluence
+    - read:page:confluence
+    - write:page:confluence
