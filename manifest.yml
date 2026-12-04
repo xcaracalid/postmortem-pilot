@@ -81,7 +81,7 @@ resources:
 app:
   runtime:
     name: nodejs24.x
-  id: REPLACE_AFTER_FORGE_REGISTER
+  id: ari:cloud:ecosystem::app/63822005-9134-49f7-8ba4-cd876b8c9641
 permissions:
   scopes:
     - read:jira-work
