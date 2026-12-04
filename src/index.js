@@ -47,6 +47,84 @@ export async function incidentContext(payload) {
   };
 }
 
+// Minimal markdown -> Confluence storage-format converter so published
+// postmortems render as real headings, bold text and lists instead of
+// literal markdown characters.
+function escapeHtml(text) {
+  return text
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;");
+}
+
+function inlineFormat(text) {
+  return escapeHtml(text)
+    .replace(/\*\*([^*]+)\*\*/g, "<strong>$1</strong>")
+    .replace(/(^|[^*])\*([^*\n]+)\*/g, "$1<em>$2</em>")
+    .replace(/`([^`]+)`/g, "<code>$1</code>");
+}
+
+function markdownToStorage(markdown) {
+  const out = [];
+  let openList = null; // "ul" | "ol" | null
+  const closeList = () => {
+    if (openList) {
+      out.push(`</${openList}>`);
+      openList = null;
+    }
+  };
+
+  for (const rawLine of String(markdown).split("\n")) {
+    const line = rawLine.trim();
+
+    if (!line) {
+      closeList();
+      continue;
+    }
+
+    const heading = line.match(/^(#{1,6})\s+(.*)$/);
+    if (heading) {
+      closeList();
+      const level = Math.min(heading[1].length, 4);
+      out.push(`<h${level}>${inlineFormat(heading[2])}</h${level}>`);
+      continue;
+    }
+
+    if (/^(-{3,}|\*{3,})$/.test(line)) {
+      closeList();
+      out.push("<hr/>");
+      continue;
+    }
+
+    const bullet = line.match(/^[-*]\s+(.*)$/);
+    if (bullet) {
+      if (openList !== "ul") {
+        closeList();
+        out.push("<ul>");
+        openList = "ul";
+      }
+      out.push(`<li>${inlineFormat(bullet[1])}</li>`);
+      continue;
+    }
+
+    const numbered = line.match(/^\d+[.)]\s+(.*)$/);
+    if (numbered) {
+      if (openList !== "ol") {
+        closeList();
+        out.push("<ol>");
+        openList = "ol";
+      }
+      out.push(`<li>${inlineFormat(numbered[1])}</li>`);
+      continue;
+    }
+
+    closeList();
+    out.push(`<p>${inlineFormat(line)}</p>`);
+  }
+  closeList();
+  return out.join("");
+}
+
 // CREATE: publish the postmortem draft as a Confluence page.
 export async function publishPostmortem(payload) {
   const { issueKey, title, bodyMarkdown } = payload;
@@ -67,10 +145,7 @@ export async function publishPostmortem(payload) {
   const candidates = spaces.results || [];
   if (candidates.length === 0) throw new Error("No Confluence space available");
 
-  const storage = bodyMarkdown
-    .split("\n")
-    .map((line) => `<p>${line}</p>`)
-    .join("");
+  const storage = markdownToStorage(bodyMarkdown);
 
   let lastStatus = null;
   for (const space of candidates) {
