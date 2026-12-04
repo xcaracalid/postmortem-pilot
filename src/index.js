@@ -6,7 +6,7 @@ export async function incidentContext(payload) {
   if (!issueKey) throw new Error("issueKey is required");
 
   const issueRes = await api
-    .asUser()
+    .asApp()
     .requestJira(
       route`/rest/api/3/issue/${issueKey}?expand=changelog&fields=summary,description,status,priority,assignee,reporter,created,updated,comment,issuelinks`
     );
@@ -54,41 +54,46 @@ export async function publishPostmortem(payload) {
     throw new Error("issueKey, title and bodyMarkdown are required");
   }
 
-  // Find the first Confluence space the user can write to.
+  // Find a Confluence space the app can write to (try the first few).
   const spacesRes = await api
-    .asUser()
-    .requestConfluence(route`/wiki/rest/api/space?limit=1`);
+    .asApp()
+    .requestConfluence(route`/wiki/rest/api/space?limit=10`);
   if (!spacesRes.ok) {
     throw new Error(`Confluence space lookup failed: ${spacesRes.status}`);
   }
   const spaces = await spacesRes.json();
-  const space = spaces.results?.[0];
-  if (!space) throw new Error("No Confluence space available");
+  const candidates = spaces.results || [];
+  if (candidates.length === 0) throw new Error("No Confluence space available");
 
   const storage = bodyMarkdown
     .split("\n")
     .map((line) => `<p>${line}</p>`)
     .join("");
-  const pageRes = await api.asUser().requestConfluence(route`/wiki/rest/api/content`, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({
-      type: "page",
-      title,
-      space: { key: space.key },
-      body: { storage: { value: storage, representation: "storage" } },
-    }),
-  });
-  if (!pageRes.ok) {
-    throw new Error(`Confluence page create failed: ${pageRes.status}`);
+
+  let lastStatus = null;
+  for (const space of candidates) {
+    const pageRes = await api.asApp().requestConfluence(route`/wiki/rest/api/content`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        type: "page",
+        title,
+        space: { key: space.key },
+        body: { storage: { value: storage, representation: "storage" } },
+      }),
+    });
+    if (pageRes.ok) {
+      const page = await pageRes.json();
+      return {
+        pageId: page.id,
+        title: page.title,
+        spaceKey: space.key,
+        forIncident: issueKey,
+      };
+    }
+    lastStatus = pageRes.status;
   }
-  const page = await pageRes.json();
-  return {
-    pageId: page.id,
-    title: page.title,
-    spaceKey: space.key,
-    forIncident: issueKey,
-  };
+  throw new Error(`Confluence page create failed in all spaces: ${lastStatus}`);
 }
 
 // CREATE: turn action items into Jira issues linked to the incident.
@@ -102,7 +107,7 @@ export async function createActionItems(payload) {
   }
 
   const issueRes = await api
-    .asUser()
+    .asApp()
     .requestJira(route`/rest/api/3/issue/${issueKey}?fields=project`);
   if (!issueRes.ok) {
     throw new Error(`Jira issue fetch failed: ${issueRes.status}`);
@@ -112,7 +117,7 @@ export async function createActionItems(payload) {
 
   const created = [];
   for (const summary of list) {
-    const res = await api.asUser().requestJira(route`/rest/api/3/issue`, {
+    const res = await api.asApp().requestJira(route`/rest/api/3/issue`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
@@ -128,7 +133,7 @@ export async function createActionItems(payload) {
       throw new Error(`Creating action item failed: ${res.status}`);
     }
     const child = await res.json();
-    await api.asUser().requestJira(route`/rest/api/3/issueLink`, {
+    await api.asApp().requestJira(route`/rest/api/3/issueLink`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
