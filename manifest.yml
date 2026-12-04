@@ -16,6 +16,7 @@ modules:
         - create-action-items
   action:
     - key: get-incident-context
+      name: Get incident context
       function: incidentContext
       actionVerb: GET
       description: >
@@ -29,6 +30,7 @@ modules:
           required: true
           description: "The Jira issue key of the incident, e.g. INC-123"
     - key: publish-postmortem
+      name: Publish postmortem
       function: publishPostmortem
       actionVerb: CREATE
       description: >
@@ -52,6 +54,7 @@ modules:
           required: true
           description: "The full postmortem text in markdown"
     - key: create-action-items
+      name: Create action items
       function: createActionItems
       actionVerb: CREATE
       description: >
@@ -65,9 +68,9 @@ modules:
           description: "The Jira issue key of the incident to link back to"
         items:
           title: Action items
-          type: array
+          type: string
           required: true
-          description: "List of action item summaries (strings)"
+          description: "Action item summaries, one per line"
   function:
     - key: incidentContext
       handler: index.incidentContext

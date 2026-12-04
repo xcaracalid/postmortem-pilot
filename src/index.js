@@ -94,7 +94,10 @@ export async function publishPostmortem(payload) {
 // CREATE: turn action items into Jira issues linked to the incident.
 export async function createActionItems(payload) {
   const { issueKey, items } = payload;
-  if (!issueKey || !Array.isArray(items) || items.length === 0) {
+  const list = (Array.isArray(items) ? items : String(items || "").split("\n"))
+    .map((s) => String(s).trim())
+    .filter(Boolean);
+  if (!issueKey || list.length === 0) {
     throw new Error("issueKey and a non-empty items list are required");
   }
 
@@ -108,7 +111,7 @@ export async function createActionItems(payload) {
   const projectKey = issue.fields.project.key;
 
   const created = [];
-  for (const summary of items) {
+  for (const summary of list) {
     const res = await api.asUser().requestJira(route`/rest/api/3/issue`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
