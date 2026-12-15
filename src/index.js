@@ -149,6 +149,32 @@ export async function publishPostmortem(payload) {
 
   let lastStatus = null;
   for (const space of candidates) {
+    // Dedup (best-effort): if a page with this exact title already exists
+    // in this space, return it instead of failing on duplicate title or
+    // creating a second copy in another space. A failed lookup never
+    // blocks publishing; we fall through to the proven create path.
+    try {
+      const existingRes = await api
+        .asApp()
+        .requestConfluence(
+          route`/wiki/api/v2/pages?space-id=${space.id}&title=${title}&limit=1`
+        );
+      if (existingRes.ok) {
+        const existing = await existingRes.json();
+        const hit = (existing.results || []).find((pg) => pg.title === title);
+        if (hit) {
+          return {
+            pageId: hit.id,
+            title: hit.title,
+            spaceKey: space.key,
+            forIncident: issueKey,
+            deduplicated: true,
+          };
+        }
+      }
+    } catch {
+      // best-effort only
+    }
     const pageRes = await api.asApp().requestConfluence(route`/wiki/api/v2/pages`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
@@ -174,52 +200,104 @@ export async function publishPostmortem(payload) {
 }
 
 // CREATE: turn action items into Jira issues linked to the incident.
+// Hardened: per-item error handling (one failure never loses the rest),
+// dedup against already-linked postmortem-action issues and within the
+// input list, and issue-link failures are reported, not silently ignored.
 export async function createActionItems(payload) {
   const { issueKey, items } = payload;
+  const seen = new Set();
   const list = (Array.isArray(items) ? items : String(items || "").split("\n"))
     .map((s) => String(s).trim())
-    .filter(Boolean);
+    .filter(Boolean)
+    .filter((s) => {
+      const k = s.toLowerCase();
+      if (seen.has(k)) return false;
+      seen.add(k);
+      return true;
+    });
   if (!issueKey || list.length === 0) {
     throw new Error("issueKey and a non-empty items list are required");
   }
 
   const issueRes = await api
     .asApp()
-    .requestJira(route`/rest/api/3/issue/${issueKey}?fields=project`);
+    .requestJira(route`/rest/api/3/issue/${issueKey}?fields=project,issuelinks`);
   if (!issueRes.ok) {
     throw new Error(`Jira issue fetch failed: ${issueRes.status}`);
   }
   const issue = await issueRes.json();
   const projectKey = issue.fields.project.key;
 
-  const created = [];
-  for (const summary of list) {
-    const res = await api.asApp().requestJira(route`/rest/api/3/issue`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        fields: {
-          project: { key: projectKey },
-          summary: String(summary),
-          issuetype: { name: "Task" },
-          labels: ["postmortem-action"],
-        },
-      }),
-    });
-    if (!res.ok) {
-      throw new Error(`Creating action item failed: ${res.status}`);
+  // Dedup (best-effort): summaries of issues already linked to the incident.
+  const existingBySummary = new Map();
+  const linkedKeys = (issue.fields.issuelinks || [])
+    .map((l) => l.outwardIssue?.key || l.inwardIssue?.key)
+    .filter(Boolean);
+  for (const key of linkedKeys) {
+    try {
+      const r = await api
+        .asApp()
+        .requestJira(route`/rest/api/3/issue/${key}?fields=summary,labels`);
+      if (!r.ok) continue;
+      const linked = await r.json();
+      if ((linked.fields.labels || []).includes("postmortem-action")) {
+        existingBySummary.set(
+          String(linked.fields.summary || "").trim().toLowerCase(),
+          key
+        );
+      }
+    } catch {
+      // best-effort only; a failed lookup must not block creation
     }
-    const child = await res.json();
-    await api.asApp().requestJira(route`/rest/api/3/issueLink`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        type: { name: "Relates" },
-        inwardIssue: { key: issueKey },
-        outwardIssue: { key: child.key },
-      }),
-    });
-    created.push(child.key);
   }
-  return { created };
+
+  const created = [];
+  const skipped = [];
+  const failed = [];
+  for (const summary of list) {
+    const existingKey = existingBySummary.get(summary.toLowerCase());
+    if (existingKey) {
+      skipped.push({ summary, existingKey, reason: "already exists" });
+      continue;
+    }
+    try {
+      const res = await api.asApp().requestJira(route`/rest/api/3/issue`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          fields: {
+            project: { key: projectKey },
+            summary: String(summary),
+            issuetype: { name: "Task" },
+            labels: ["postmortem-action"],
+          },
+        }),
+      });
+      if (!res.ok) {
+        failed.push({ summary, error: `create failed: ${res.status}` });
+        continue;
+      }
+      const child = await res.json();
+      created.push(child.key);
+      const linkRes = await api.asApp().requestJira(route`/rest/api/3/issueLink`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          type: { name: "Relates" },
+          inwardIssue: { key: issueKey },
+          outwardIssue: { key: child.key },
+        }),
+      });
+      if (!linkRes.ok) {
+        failed.push({
+          summary,
+          key: child.key,
+          error: `created but link failed: ${linkRes.status}`,
+        });
+      }
+    } catch (err) {
+      failed.push({ summary, error: String(err?.message || err) });
+    }
+  }
+  return { created, skipped, failed };
 }
