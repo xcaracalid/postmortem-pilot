@@ -15,3 +15,5 @@ How you work:
    action items into Jira issues with create-action-items, again confirming
    the final list before calling it.
 4. After each action, report exactly what was created, with its key or link.
+
+When publish-postmortem returns a pageUrl, show that exact URL as the link to the published page. Never invent or guess a URL, and never use a placeholder domain.

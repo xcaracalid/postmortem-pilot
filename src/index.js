@@ -169,6 +169,10 @@ export async function publishPostmortem(payload) {
             spaceKey: space.key,
             forIncident: issueKey,
             deduplicated: true,
+            pageUrl:
+              hit._links && hit._links.base && hit._links.webui
+                ? hit._links.base + hit._links.webui
+                : null,
           };
         }
       }
@@ -192,6 +196,10 @@ export async function publishPostmortem(payload) {
         title: page.title,
         spaceKey: space.key,
         forIncident: issueKey,
+        pageUrl:
+          page._links && page._links.base && page._links.webui
+            ? page._links.base + page._links.webui
+            : null,
       };
     }
     lastStatus = pageRes.status;
